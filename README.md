@@ -2,14 +2,14 @@
 
 A containerized data-tracking application deployed on AWS using Terraform for infrastructure provisioning and Kubernetes for orchestration.
 
-## 📋 Project Overview
+## Project Overview
 This project automates the deployment of a Python-based tracking application. It utilizes **Terraform** to provision a high-performance AWS environment, **Docker** to containerize the application logic, and **Kubernetes (CronJobs)** to handle periodic data collection and storage.
 
 The application interacts with:
 * **Amazon S3**: To store generated website/data assets.
 * **Amazon DynamoDB**: To log tracking events in the `iss-tracking` table.
 
-## 🧠 How the System Works
+## How the System Works
 This project implements a cloud-native, stateless architecture. The components are decoupled so the infrastructure can be destroyed and recreated at any time without data loss.
 
 ### Architecture Breakdown
@@ -40,7 +40,7 @@ This project implements a cloud-native, stateless architecture. The components a
 6.  **Store:** The script uploads the final data to **S3** and logs the execution event to **DynamoDB**.
 7.  **Terminate:** The script completes successfully, and Kubernetes terminates the Pod until the next scheduled run.
 
-## 📂 Repository Structure
+## Repository Structure
 ```text
 .
 ├── tide-app/               # Application Source Code
