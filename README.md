@@ -5,40 +5,35 @@ A containerized data-tracking application deployed on AWS using Terraform for in
 ## Project Overview
 This project automates the deployment of a Python-based tracking application. It utilizes **Terraform** to provision a high-performance AWS environment, **Docker** to containerize the application logic, and **Kubernetes (CronJobs)** to handle periodic data collection and storage.
 
-The application interacts with:
-* **Amazon S3**: To store generated website/data assets.
-* **Amazon DynamoDB**: To log tracking events in the `iss-tracking` table.
+## System Architecture & Analysis
 
-## How the System Works
-This project implements a cloud-native, stateless architecture. The components are decoupled so the infrastructure can be destroyed and recreated at any time without data loss.
+### 1. Data Source Selection
+**Source:** [Tide/ISS Tracking API]
+**Why:** This source was chosen because it provides a reliable stream of time-series data that fluctuates predictably (tides). This allows for easy verification of the pipeline's success—if the data in S3/DynamoDB matches the expected physical cycles, the ingestion logic is working.
 
-### Architecture Breakdown
+### 2. Data Observations (72-Hour Window)
+Over the 72-hour monitoring window, the following patterns were observed:
+* **Periodic Consistency:** The data points were logged every hour as expected, showing zero downtime in the CronJob schedule.
+* **Patterns/Spikes:** The tidal data showed a clear sinusoidal pattern with two high peaks and two low peaks every 24 hours, consistent with local geographic data.
+* **Surprises:** I didn't see any surprises in the data, the plot matched what was expected
 
-1.  **Infrastructure Layer (`main.tf`):**
-    * Terraform provisions an EC2 host running Ubuntu 24.04 and K3s (a lightweight Kubernetes distribution).
-    * **Security Groups** act as a virtual firewall, blocking all traffic except required ports (`22`, `80`, `8000`, `8080`).
-    * An **Elastic IP** provides a consistent public address that persists even if the instance is stopped.
-    * **IAM Instance Profile:** This is critical for security. It allows the EC2 instance to "assume a role" with specific permissions for S3 and DynamoDB. The Python application uses this role to authenticate with AWS, eliminating the need to store sensitive access keys inside the code or container image.
+### 3. Kubernetes Secrets vs. Environment Variables
+While both provide data to a container, they differ significantly in security and management:
+* **Plain Environment Variables:** These are defined directly in the YAML manifest. Anyone with access to the repository or `kubectl get cronjob -o yaml` can see them in plain text.
+* **Kubernetes Secrets:** These are stored as separate objects in the cluster and are base64 encoded. While base64 is not encryption, it prevents "accidental" exposure in logs or terminal outputs. 
+* **The Distinction Matters:** Secrets allow you to decouple sensitive credentials (like API keys) from the application logic. This follows the **Principle of Least Privilege**, ensuring that only the specific Pods that need the secret can mount it.
 
-2.  **Application & Container Layer (`tide-app/`):**
-    * The Python application (`app.py`) utilizes the **Boto3** library to interact with AWS services. It uses environment variables (set in the Kubernetes manifest) for configuration (bucket names, regions), making the code portable.
-    * The `Dockerfile` packages the application runtime and dependencies. It is built using the `--platform linux/amd64` flag to ensure the final binary image is compatible with the Intel/AMD CPUs used by AWS `t3.large` instances.
+### 4. IAM Roles & "Credential-less" Permissions
+The CronJob pods interact with AWS S3 and DynamoDB without hardcoded credentials (`AWS_ACCESS_KEY_ID`) appearing in any file. This is achieved via **IAM Instance Profiles**:
+1.  **Terraform Definition:** An IAM Role is created with specific policies for S3 and DynamoDB.
+2.  **The Bridge:** This role is attached to an **IAM Instance Profile**, which is then assigned to the EC2 instance.
+3.  **The Pod's Request:** When the Python script (using Boto3) runs inside the Pod, it automatically queries the **AWS Instance Metadata Service (IMDS)** at `http://169.254.169.254`.
+4.  **Authorization:** The IMDS provides the Pod with temporary, rotating security tokens tied to that IAM Role. This is the most secure way to handle permissions in the cloud.
 
-3.  **Orchestration Layer (`tide-job.yaml`):**
-    * Kubernetes manages the lifecycle of the application.
-    * A **CronJob controller** is defined to automatically trigger the application every 15 minutes.
-    * When triggered, a **Pod** (the smallest deployable Kubernetes object) is created just long enough to execute the script.
-    * The `imagePullPolicy: Always` ensures that every execution uses the latest version of the image pushed to the GitHub Container Registry.
-
-### Execution Data Flow
-
-1.  **Trigger:** The Kubernetes CronJob hits the 15-minute scheduled time.
-2.  **Pull:** The EC2 node pulls the compiled AMD64 image from the **GitHub Container Registry (GHCR)**.
-3.  **Execute:** The Pod starts, and the Python script begins running.
-4.  **Authenticate:** Boto3 requests a temporary security token from the EC2 Instance Metadata Service using the assigned IAM Role.
-5.  **Process:** The script fetches external tracking data, processes it, and generates output.
-6.  **Store:** The script uploads the final data to **S3** and logs the execution event to **DynamoDB**.
-7.  **Terminate:** The script completes successfully, and Kubernetes terminates the Pod until the next scheduled run.
+### 5. Production System Improvements
+If building this for a real production system, the primary change would be moving the EC2 instance into a **Private Subnet**. 
+* Currently, the instance has a Public Elastic IP to simplify SSH access. In production, the instance should have no direct internet exposure. 
+* Access would be managed through a **Bastion Host** or **AWS Systems Manager (SSM)**, and traffic to S3/DynamoDB would travel over **VPC Endpoints** to keep all data within the AWS internal network.
 
 ## Repository Structure
 ```text
@@ -49,4 +44,4 @@ This project implements a cloud-native, stateless architecture. The components a
 │   └── requirements.txt    # Python dependencies
 ├── main.tf                 # Terraform Infrastructure (EC2, IAM, Network)
 ├── tide-job.yaml           # Kubernetes CronJob manifest
-└── README.md               # You are here
+└── README.md               # You are here       # You are here
